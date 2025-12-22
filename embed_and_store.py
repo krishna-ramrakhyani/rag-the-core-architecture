@@ -6,7 +6,7 @@ from tiktoken import get_encoding
 import time
 
 # ================= CONFIG =================
-JSON_DIR = "topic_json"
+# JSON_DIR is now handled inside main() via user input
 MODEL_NAME = "BAAI/bge-large-en-v1.5"
 MAX_TOKENS = 6000
 OVERLAP = 200
@@ -46,11 +46,22 @@ print("✅ Database connected")
 
 
 def main():
+    # ---- USER INPUT FOR DIRECTORY ----
+    json_dir = input("📂 Enter the directory name containing JSON files: ").strip()
+
+    if not os.path.isdir(json_dir):
+        print(f"❌ Error: The directory '{json_dir}' does not exist.")
+        return
+
     files = sorted(
-        f for f in os.listdir(JSON_DIR) if f.endswith(".json")
+        f for f in os.listdir(json_dir) if f.endswith(".json")
     )
 
     total_files = len(files)
+    if total_files == 0:
+        print(f"⚠ No JSON files found in '{json_dir}'.")
+        return
+
     print(f"\n📚 Found {total_files} topic files\n")
 
     start_time = time.time()
@@ -58,7 +69,7 @@ def main():
     for idx, file in enumerate(files, start=1):
         print(f"\n▶️  [{idx}/{total_files}] Processing file: {file}", flush=True)
 
-        with open(os.path.join(JSON_DIR, file), "r", encoding="utf-8") as f:
+        with open(os.path.join(json_dir, file), "r", encoding="utf-8") as f:
             data = json.load(f)
 
         full_text = "\n".join(data["content"])
@@ -74,7 +85,7 @@ def main():
 
         for i, (chunk, emb) in enumerate(zip(chunks, embeddings), start=1):
             cur.execute("""
-                INSERT INTO books_chunks
+                INSERT INTO books_chunks 
                 (chapter, topic, page_start, page_end, content, embedding)
                 VALUES (%s, %s, %s, %s, %s, %s)
             """, (
