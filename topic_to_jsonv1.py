@@ -16,168 +16,152 @@ def topic_level(num):
 def get_chapters(doc, toc_page_index):
     toc_text = doc[toc_page_index].get_text("text")
     chapters = []
-
-    # Improved pattern to handle different table/list layouts
-    # Matches: Number, Title, and Page Range (e.g., 1-17 or 18 to 48)
     pattern = r"(\d+)\.?\s+([A-Za-z\s,&-]+?)\s+(\d+)\s*[-–]\s*(\d+)"
-    
     matches = re.findall(pattern, toc_text)
     
-    # If standard range search fails, try searching for just start pages
     if not matches:
         pattern = r"(\d+)\.?\s+([A-Za-z\s,&-]+?)\s+(\d+)(?:\n|$)"
         matches = re.findall(pattern, toc_text)
 
     for match in matches:
-        chap_id = int(match[0])
-        title = match[1].strip()
-        start = int(match[2])
-        
-        # Guard against small numbers in titles being misidentified as page numbers
-        if len(title) < 3: continue 
-
         chapters.append({
-            "id": chap_id,
-            "title": title,
-            "start_page": start,
-            "end_page": None
+            "id": int(match[0]),
+            "title": match[1].strip(),
+            "start_page": int(match[2]),
+            "end_page": int(match[3]) if len(match) > 3 else None
         })
 
     chapters.sort(key=lambda x: x["id"])
-    
-    # Calculate end pages based on the start of the next chapter
-    for i in range(len(chapters)):
-        if i + 1 < len(chapters):
-            chapters[i]["end_page"] = chapters[i + 1]["start_page"] - 1
-        else:
-            chapters[i]["end_page"] = len(doc)
 
+    for i in range(len(chapters)):
+        if chapters[i]["end_page"] is None:
+            if i + 1 < len(chapters):
+                chapters[i]["end_page"] = chapters[i+1]["start_page"] - 1
+            else:
+                chapters[i]["end_page"] = len(doc)
+                
     return chapters
 
 # ---------- TOPICS ----------
 
 def extract_topics(pdf_path, toc_page_index):
     doc = fitz.open(pdf_path)
-    # Most textbooks have a page offset (PDF Page 1 is not Textbook Page 1)
-    # We find the physical page index where Chapter 1 starts to calculate offset
-    chapters_data = get_chapters(doc, toc_page_index)
+    chapters = get_chapters(doc, toc_page_index)
     
-    # Find Page Offset: Textbook Page 1 usually maps to some PDF index
-    # We look for the page containing "Reproduction in Lower and Higher Plants" or similar
-    # For simplicity, we assume the user provides the TOC index, and we find Chap 1
+    first_chap_title = chapters[0]["title"].lower()
     offset = 0
-    for p_idx in range(len(doc)):
-        text = doc[p_idx].get_text().lower()
-        if chapters_data[0]["title"].lower() in text and "chapter" not in text:
-            offset = p_idx - chapters_data[0]["start_page"]
+    for i in range(len(doc)):
+        if first_chap_title in doc[i].get_text().lower():
+            offset = i - chapters[0]["start_page"]
             break
-            
-    structure = []
 
-    for chap in chapters_data:
+    structure = []
+    for chap in chapters:
+        print(f"Chapter: {chap['id']}")
         topics = []
-        # Adjusting search range with offset
         p_start = max(0, chap['start_page'] + offset)
         p_end = min(len(doc), chap['end_page'] + offset + 1)
 
-        # Regex to find "1.1", "1.1.1", etc.
         topic_regex = re.compile(rf"^\s*({chap['id']}\.\d+(?:\.\d+)*)\s+(.+)$")
 
         for p in range(p_start, p_end):
-            page_text = doc[p].get_text("text")
-            for line in page_text.split("\n"):
+            lines = doc[p].get_text("text").split("\n")
+            for line in lines:
                 line = clean_text(line)
                 m = topic_regex.match(line)
                 if m:
-                    num = m.group(1)
                     title = m.group(2).strip()
-                    if len(title.split()) < 15: # Ignore noise
-                        topics.append({"number": num, "title": title, "page": p})
-
+                    if len(title.split()) < 15:
+                        print(f"topic: {m.group(1)} {title}")
+                        topics.append({
+                            "number": m.group(1),
+                            "title": title,
+                            "page": p
+                        })
+    
+        
         structure.append({"chapter": chap, "topics": topics})
-    return structure, offset
-
-def flatten(structure):
-    out = []
-    for s in structure:
-        for t in s["topics"]:
-            t["chapter"] = s["chapter"]
-            out.append(t)
-    return out
+        
+    return structure
 
 # ---------- CONTENT ----------
 
-def extract_between(pdf_path, source, dest, next_topic_in_chap=None):
-    doc = fitz.open(pdf_path)
+def extract_content(doc, current_topic, next_topic):
     blocks = []
-    started = False
-    
-    end_page = dest["page"] if dest else source["page"] + 5 # Default limit
-    if end_page >= len(doc): end_page = len(doc) - 1
+    start_p = current_topic["page"]
+    end_p = next_topic["page"] if next_topic else start_p + 10 
+    if end_p >= len(doc): end_p = len(doc) - 1
 
-    for p in range(source["page"], end_page + 1):
+    last_page_visited = start_p
+    started = False
+
+    for p in range(start_p, end_p + 1):
         lines = doc[p].get_text("text").split("\n")
         for line in lines:
             line = clean_text(line)
             if not line: continue
 
-            if line.startswith(source["number"]):
+            if line.startswith(current_topic["number"]):
                 started = True
                 continue
             
-            # Stop if we hit the next topic
-            if started and dest and line.startswith(dest["number"]):
+            if started and next_topic and line.startswith(next_topic["number"]):
                 return blocks, p
             
             if started:
-                # Basic noise filtering
-                if any(x in line for x in ["Fig.", "Do you know", "Table", "Can you recall"]):
+                if any(x in line for x in ["Fig.", "Table", "Do you know", "recall"]):
                     continue
                 blocks.append(line)
+        last_page_visited = p
 
-    return blocks, end_page
-
-def merge(lines):
-    return " ".join(lines).replace(". ", ".\n\n").split("\n\n")
+    return blocks, last_page_visited
 
 # ---------- MAIN ----------
 
 def run():
-    pdf_path = input("Enter PDF file path: ").strip()
-    toc_page_index = int(input("Enter TOC page index (0-based): ").strip())
-    output_dir = input("Enter output directory name: ").strip()
-
-    if not os.path.exists(pdf_path):
-        print("❌ File not found")
-        return
-
+    pdf_path = input("Enter PDF path: ").strip()
+    toc_idx = int(input("Enter TOC page index (0-based): ").strip())
+    output_dir = input("Enter output directory: ").strip()
+    
     os.makedirs(output_dir, exist_ok=True)
     doc = fitz.open(pdf_path)
     
-    structure, offset = extract_topics(pdf_path, toc_page_index)
-    topics = flatten(structure)
+    print("Analyzing structure...")
+    structure = extract_topics(pdf_path, toc_idx)
+    all_topics = []
+    for s in structure:
+        for t in s["topics"]:
+            t["chapter_info"] = s["chapter"]
+            all_topics.append(t)
 
-    for i, src in enumerate(topics):
-        dest = topics[i+1] if i+1 < len(topics) else None
-        # Ensure we don't bleed into the next chapter if topics end
-        if dest and dest["chapter"]["id"] != src["chapter"]["id"]:
-            dest = None
+    print(f"Found {len(all_topics)} topics. Extracting...")
 
-        raw, end_p = extract_between(pdf_path, src, dest)
-        paras = merge(raw)
+    for i, topic in enumerate(all_topics):
+        next_t = None
+        if i + 1 < len(all_topics):
+            if all_topics[i+1]["chapter_info"]["id"] == topic["chapter_info"]["id"]:
+                next_t = all_topics[i+1]
+
+        content_lines, page_end = extract_content(doc, topic, next_t)
+     
+        content = " ".join(content_lines).replace(". ", ".\n\n").split("\n\n")
+        content = [p.strip() for p in content if len(p.strip()) > 20]
 
         data = {
-            "chapter": src["chapter"]["id"],
-            "chapter_title": src["chapter"]["title"],
-            "topic_number": src["number"],
-            "topic_title": src["title"],
-            "page_start": src["page"],
-            "content": [p for p in paras if len(p) > 20] # Filter short fragments
+            "chapter": topic["chapter_info"]["id"],
+            "chapter_title": topic["chapter_info"]["title"],
+            "topic_number": topic["number"],
+            "topic_title": topic["title"],
+            "page_start": topic["page"],
+            "page_end": page_end,
+            "content": content
         }
 
-        filename = f"{output_dir}/{src['number'].replace('.', '_')}.json"
-        with open(filename, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        print(f"✅ Extracted: {src['number']}")
+        file_name = f"{topic['number'].replace('.', '_')}.json"
+        with open(os.path.join(output_dir, file_name), "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
 
-if __name__ == "__main__": run()
+    print(f"Done! Files saved to {output_dir}")
+
+if __name__ == "__main__":
+    run()

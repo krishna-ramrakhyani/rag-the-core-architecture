@@ -6,7 +6,6 @@ from tiktoken import get_encoding
 import time
 
 # ================= CONFIG =================
-# JSON_DIR is now handled inside main() via user input
 MODEL_NAME = "BAAI/bge-large-en-v1.5"
 MAX_TOKENS = 6000
 OVERLAP = 200
@@ -15,7 +14,7 @@ OVERLAP = 200
 # ---- MODEL ----
 print("🔹 Loading embedding model...")
 model = SentenceTransformer(MODEL_NAME)
-print("✅ Model loaded")
+print("Model loaded")
 
 # ---- TOKENIZER ----
 enc = get_encoding("cl100k_base")
@@ -42,15 +41,14 @@ conn = psycopg2.connect(
     port=5432
 )
 cur = conn.cursor()
-print("✅ Database connected")
+print("Database connected")
 
 
 def main():
-    # ---- USER INPUT FOR DIRECTORY ----
-    json_dir = input("📂 Enter the directory name containing JSON files: ").strip()
+    json_dir = input("Enter the directory name containing JSON files: ").strip()
 
     if not os.path.isdir(json_dir):
-        print(f"❌ Error: The directory '{json_dir}' does not exist.")
+        print(f"Error: The directory '{json_dir}' does not exist.")
         return
 
     files = sorted(
@@ -62,12 +60,12 @@ def main():
         print(f"⚠ No JSON files found in '{json_dir}'.")
         return
 
-    print(f"\n📚 Found {total_files} topic files\n")
+    print(f"\nFound {total_files} topic files\n")
 
     start_time = time.time()
 
     for idx, file in enumerate(files, start=1):
-        print(f"\n▶️  [{idx}/{total_files}] Processing file: {file}", flush=True)
+        print(f"\n[{idx}/{total_files}] Processing file: {file}", flush=True)
 
         with open(os.path.join(json_dir, file), "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -75,7 +73,7 @@ def main():
         full_text = "\n".join(data["content"])
         chunks = chunk_text(full_text)
 
-        print(f"   🔹 Topic {data['topic_number']} → {len(chunks)} chunks")
+        print(f" Topic {data['topic_number']} → {len(chunks)} chunks")
 
         embeddings = model.encode(
             chunks,
@@ -101,14 +99,14 @@ def main():
                 print(f"      ✔ Inserted chunk {i}/{len(chunks)}", flush=True)
 
         conn.commit()
-        print(f"   ✅ Finished {file}", flush=True)
+        print(f" Finished {file}", flush=True)
 
     total_time = time.time() - start_time
-    print(f"\n🎉 All files processed successfully in {total_time:.1f} seconds")
+    print(f"\nAll files processed successfully in {total_time:.1f} seconds")
 
     cur.close()
     conn.close()
-    print("🔒 Database connection closed")
+    print("Database connection closed")
 
 
 if __name__ == "__main__":

@@ -10,9 +10,9 @@ TOP_K = 5
 # =========================================
 
 # ---- EMBEDDING MODEL ----
-print("🔹 Loading embedding model...")
+print("Loading embedding model...")
 embedder = SentenceTransformer(EMBED_MODEL)
-print("✅ Embedding model loaded")
+print("Embedding model loaded")
 
 # ---- GROQ CLIENT ----
 client = Groq(
@@ -118,21 +118,21 @@ def print_sources(chunks):
 def main():
     question = input("\nAsk a physics question: ").strip()
 
-    print("\n🔍 Retrieving relevant textbook content...")
+    print("\nRetrieving relevant textbook content...")
     chunks = retrieve_chunks(question)
 
     if not chunks:
-        print("❌ No relevant content found.")
+        print("No relevant content found.")
         return
 
-    print(f"✅ Retrieved {len(chunks)} chunks")
+    print(f"Retrieved {len(chunks)} chunks")
 
     # Show sources FIRST (transparent RAG)
     print_sources(chunks)
 
     prompt = build_prompt(question, chunks)
 
-    print("\n🧠 Generating answer using Groq...")
+    print("\nGenerating answer using Groq...")
     answer = generate_answer(prompt)
 
     print("\n========== ANSWER ==========\n")
